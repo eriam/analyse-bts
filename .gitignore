@@ -1,0 +1,9 @@
+# Données source — téléchargeables depuis data.gouv.fr :
+# https://www.data.gouv.fr/datasets/effectifs-des-eleves-en-voie-professionnelle-ou-bts-par-niveau-sexe-et-lycee-professionnel-date-dobservation-au-debut-du-mois-doctobre-chaque-annee
+fr-en-lycee_pro-effectifs-niveau-sexe-mef.csv
+*.csv
+
+# Outillage local
+.claude/
+.DS_Store
+Thumbs.db
