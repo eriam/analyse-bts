@@ -462,6 +462,36 @@
   .picker-result:hover { background: var(--surface-alt); }
   .picker-result .meta { color: var(--text-muted); font-size: 12px; }
 
+  /* Vue Insertion */
+  .insertion-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 16px;
+  }
+  .insertion-card { padding: 18px 20px; }
+  .insertion-kpi-row {
+    display: flex; gap: 16px; flex-wrap: wrap;
+    margin: 8px 0 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .insertion-kpi { font-size: 12px; color: var(--text-muted); }
+  .insertion-kpi .val { font-size: 18px; font-weight: 600; color: var(--text); display: block; font-variant-numeric: tabular-nums; }
+  .insertion-kpi.sisr .val { color: #2563eb; }
+  .insertion-kpi.slam .val { color: #0f766e; }
+  .insertion-kpi.median .val { color: var(--text-muted); font-weight: 500; }
+  .insertion-mask-info {
+    font-size: 11px; color: var(--text-faint);
+    margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-strong);
+  }
+  .enrich-status {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    background: var(--surface-alt); color: var(--text-muted);
+  }
+  .enrich-status.ok { background: #dcfce7; color: #166534; }
+  .enrich-status.warn { background: #fef3c7; color: #854d0e; cursor: pointer; }
+  .enrich-status.warn:hover { background: #fde68a; }
+
   /* Diagnostics */
   .diagnostics {
     margin-top: 32px;
@@ -523,6 +553,11 @@
       <span class="spinner"></span>
       <span id="geocode-text">Géocodage…</span>
     </span>
+    <span class="enrich-status" id="enrich-status" title="Statut des données enrichies (pipeline Python)">Données enrichies : —</span>
+    <label class="btn file-input-wrap" id="enrich-load-btn" style="display:none">
+      Charger data.json
+      <input type="file" id="enrich-input" accept=".json,application/json">
+    </label>
     <button class="btn" id="clear-cache-btn" title="Vider le cache de géocodage local">Vider cache géo</button>
     <label class="btn primary file-input-wrap">
       Charger un CSV
@@ -535,6 +570,7 @@
   <button data-view="vue1" class="active">Mon BTS SIO</button>
   <button data-view="vue2">Cartographie nationale</button>
   <button data-view="vue3">Comparaison ciblée</button>
+  <button data-view="vue4">Insertion</button>
 </nav>
 
 <main>
@@ -700,6 +736,15 @@
     </div>
   </section>
 
+  <!-- VUE 4 — Insertion (données enrichies via pipeline) -->
+  <section id="vue4" class="view" style="display:none">
+    <div class="section-head">
+      <h2 id="vue4-title">Insertion professionnelle</h2>
+      <p id="vue4-subtitle">Taux d'emploi à 6, 12, 18, 24 mois et taux de poursuite d'études (source : InserJeunes DEPP).</p>
+    </div>
+    <div id="vue4-content"></div>
+  </section>
+
   <div class="diagnostics" id="diagnostics" style="display:none">
     <h4>Diagnostic</h4>
     <ul id="diagnostics-list"></ul>
@@ -759,6 +804,8 @@ const STATE = {
   sortColumn: 'score',
   sortDir: 'desc',
   comparisonSet: new Set(),// UAIs comparés (incluant MON_UAI)
+  enriched: null,          // data.json du pipeline {metadata, etablissements}
+  enrichedSource: null,    // 'fetch' | 'manual' | null
 };
 
 /* ============================================================================
@@ -1255,6 +1302,69 @@ async function geocodeAll() {
     const suffix = missed.length > 5 ? ` … et ${missed.length - 5} autre(s)` : '';
     addDiagnostic(`${missed.length} établissement(s) sans coordonnées (non placés sur la carte). Échantillon : ${sample}${suffix}`);
   }
+}
+
+/* ============================================================================
+   ENRICHISSEMENT — chargement de pipeline/output/data.json
+   ----------------------------------------------------------------------------
+   Stratégie : on tente un fetch silencieux au démarrage. Si on est servi
+   via HTTP (python -m http.server) ça marche. Si on est en file://, le
+   fetch échoue (CORS) — on affiche alors un bouton "Charger data.json".
+============================================================================ */
+const ENRICHED_URL = './pipeline/output/data.json';
+
+function setEnrichStatus(text, kind) {
+  const el = document.getElementById('enrich-status');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('ok', 'warn');
+  if (kind) el.classList.add(kind);
+}
+
+async function autoFetchEnriched() {
+  try {
+    log('Enrichissement: tentative fetch', ENRICHED_URL);
+    const r = await fetch(ENRICHED_URL, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    applyEnriched(data, 'fetch');
+  } catch (e) {
+    // file:// → CORS échec ; HTTP → 404 si pipeline pas encore lancé
+    warn('Enrichissement: auto-fetch échoué (', e.message, '). Fallback manuel disponible.');
+    setEnrichStatus('Données enrichies : charger manuellement', 'warn');
+    const btn = document.getElementById('enrich-load-btn');
+    if (btn) btn.style.display = '';
+    // Permettre de cliquer le statut pour ouvrir le file picker
+    document.getElementById('enrich-status').onclick = () => {
+      document.getElementById('enrich-input').click();
+    };
+  }
+}
+
+function applyEnriched(data, sourceMode) {
+  STATE.enriched = data;
+  STATE.enrichedSource = sourceMode;
+  const nbEtab = Object.keys(data.etablissements || {}).length;
+  const generatedAt = (data.metadata && data.metadata.generated_at) || '';
+  const tag = sourceMode === 'fetch' ? 'auto' : 'manuel';
+  setEnrichStatus(`Données enrichies : ${nbEtab} établissements (${tag})`, 'ok');
+  log('Enrichissement: chargé', nbEtab, 'établissements, généré le', generatedAt);
+  // Si l'utilisateur est déjà sur la vue Insertion, rafraîchir
+  const active = document.querySelector('nav.tabs button.active').dataset.view;
+  if (active === 'vue4') renderInsertion();
+}
+
+function ingestEnrichedFile(file) {
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const data = JSON.parse(e.target.result);
+      applyEnriched(data, 'manual');
+    } catch (err) {
+      addDiagnostic('Fichier data.json invalide : ' + err.message);
+    }
+  };
+  reader.readAsText(file);
 }
 
 /* ============================================================================
@@ -2038,6 +2148,211 @@ function renderComparison() {
 }
 
 /* ============================================================================
+   VUE 4 — Insertion (données InserJeunes via pipeline data.json)
+============================================================================ */
+
+// Indicateurs affichés. Pour chaque indicateur on calcule la médiane nationale
+// par millésime à partir de toutes les options de tous les établissements.
+const INSERTION_INDICS = [
+  { key: 'taux_emploi_6_mois',  label: 'Taux d\'emploi 6 mois' },
+  { key: 'taux_emploi_12_mois', label: 'Taux d\'emploi 12 mois' },
+  { key: 'taux_emploi_18_mois', label: 'Taux d\'emploi 18 mois' },
+  { key: 'taux_emploi_24_mois', label: 'Taux d\'emploi 24 mois' },
+  { key: 'taux_poursuite_etudes', label: 'Taux de poursuite d\'études' },
+];
+
+function median(values) {
+  const sorted = values.filter(v => v != null && !isNaN(v)).slice().sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function buildInsertionDataset() {
+  // Retourne { years: [2019, 2020, ...], series: { SISR: {[k]: [...]}, SLAM: {...}, MED: {...} }, masked: int }
+  if (!STATE.enriched || !STATE.enriched.etablissements) return null;
+  const myUai = CONFIG.MON_UAI;
+  const mine = STATE.enriched.etablissements[myUai];
+  const insertionMine = mine && mine.insertion ? mine.insertion : [];
+
+  // Découvrir l'ensemble des années (à partir de mon UAI uniquement pour l'axe)
+  const yearSet = new Set();
+  for (const e of insertionMine) {
+    if (e.annee_sortie) yearSet.add(e.annee_sortie);
+  }
+  const years = [...yearSet].sort((a, b) => a - b);
+
+  // Préparer les séries SISR / SLAM pour mon établissement
+  const series = { SISR: {}, SLAM: {}, MED: {} };
+  for (const ind of INSERTION_INDICS) {
+    series.SISR[ind.key] = years.map(() => null);
+    series.SLAM[ind.key] = years.map(() => null);
+    series.MED[ind.key] = years.map(() => null);
+  }
+  let maskedCount = 0;
+  for (const e of insertionMine) {
+    if (!e.annee_sortie || !e.option) continue;
+    const idx = years.indexOf(e.annee_sortie);
+    if (idx < 0) continue;
+    const opt = e.option;
+    if (!series[opt]) continue;
+    for (const ind of INSERTION_INDICS) {
+      const v = e[ind.key];
+      if (v == null) maskedCount++;
+      else series[opt][ind.key][idx] = v;
+    }
+  }
+  // S'il y a un doublon (parfois 2 lignes pour la même année/option), on garde
+  // la dernière non-nulle écrite, c'est suffisant pour V1.
+
+  // Médiane nationale par année et par indicateur
+  for (const ind of INSERTION_INDICS) {
+    const byYear = {};
+    for (const uai in STATE.enriched.etablissements) {
+      const entries = STATE.enriched.etablissements[uai].insertion || [];
+      for (const e of entries) {
+        if (!e.annee_sortie) continue;
+        const v = e[ind.key];
+        if (v == null) continue;
+        (byYear[e.annee_sortie] = byYear[e.annee_sortie] || []).push(v);
+      }
+    }
+    series.MED[ind.key] = years.map(y => median(byYear[y] || []));
+  }
+
+  return { years, series, maskedCount, hasData: insertionMine.length > 0 };
+}
+
+function renderInsertion() {
+  const content = document.getElementById('vue4-content');
+  // Pas de données enrichies du tout
+  if (!STATE.enriched) {
+    content.innerHTML = `
+      <div class="card">
+        <h3>Données enrichies non chargées</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
+          Pour afficher cette vue, le pipeline Python doit avoir produit
+          <code>pipeline/output/data.json</code>.
+        </p>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
+          Soit (a) lancer un serveur HTTP local depuis le dossier du projet :
+          <code>python3 -m http.server 8000</code> puis ouvrir
+          <code>http://localhost:8000/dashboard_bts_sio.html</code>,
+          soit (b) cliquer sur le bouton <strong>« Charger data.json »</strong>
+          en haut à droite et sélectionner le fichier produit par le pipeline.
+        </p>
+      </div>`;
+    return;
+  }
+  const ds = buildInsertionDataset();
+  if (!ds || !ds.hasData) {
+    content.innerHTML = `
+      <div class="card">
+        <h3>Aucune donnée d'insertion pour ${escapeHtml(CONFIG.MON_UAI)}</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
+          L'UAI configuré (<code>${escapeHtml(CONFIG.MON_UAI)}</code>) n'apparaît pas dans le dataset InserJeunes.
+          Vérifier <code>CONFIG.MON_UAI</code> ou relancer le pipeline.
+        </p>
+      </div>`;
+    return;
+  }
+
+  // Sous-titre enrichi avec le métadonnées
+  const generatedAt = (STATE.enriched.metadata && STATE.enriched.metadata.generated_at) || '';
+  document.getElementById('vue4-subtitle').textContent =
+    `Trajectoire d'insertion de votre BTS SIO comparée à la médiane nationale · données générées le ${generatedAt.split('T')[0]}`;
+
+  // Construire la grille
+  const grid = document.createElement('div');
+  grid.className = 'insertion-grid';
+  content.innerHTML = '';
+  content.appendChild(grid);
+
+  for (const ind of INSERTION_INDICS) {
+    const card = document.createElement('div');
+    card.className = 'card insertion-card';
+    const cardId = 'chart-ins-' + ind.key;
+
+    // Dernière valeur connue pour les KPI en haut
+    const lastNonNull = (arr) => {
+      for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return arr[i];
+      return null;
+    };
+    const lastSisr = lastNonNull(ds.series.SISR[ind.key]);
+    const lastSlam = lastNonNull(ds.series.SLAM[ind.key]);
+    const lastMed  = lastNonNull(ds.series.MED[ind.key]);
+
+    card.innerHTML = `
+      <h3>${ind.label}</h3>
+      <div class="insertion-kpi-row">
+        <div class="insertion-kpi sisr">SISR <span class="val">${lastSisr != null ? lastSisr.toFixed(0) + '%' : '—'}</span></div>
+        <div class="insertion-kpi slam">SLAM <span class="val">${lastSlam != null ? lastSlam.toFixed(0) + '%' : '—'}</span></div>
+        <div class="insertion-kpi median">Médiane nationale <span class="val">${lastMed != null ? lastMed.toFixed(0) + '%' : '—'}</span></div>
+      </div>
+      <div class="chart-canvas-wrap"><canvas id="${cardId}"></canvas></div>
+    `;
+    grid.appendChild(card);
+
+    // Détruire l'ancien chart si re-render
+    if (STATE.charts[cardId]) { STATE.charts[cardId].destroy(); }
+    STATE.charts[cardId] = new Chart(document.getElementById(cardId), {
+      type: 'line',
+      data: {
+        labels: ds.years,
+        datasets: [
+          {
+            label: 'SISR',
+            data: ds.series.SISR[ind.key],
+            borderColor: '#2563eb',
+            backgroundColor: 'rgba(37,99,235,0.08)',
+            tension: 0.25, borderWidth: 2.5, pointRadius: 4,
+            spanGaps: false,
+          },
+          {
+            label: 'SLAM',
+            data: ds.series.SLAM[ind.key],
+            borderColor: '#0f766e',
+            backgroundColor: 'rgba(15,118,110,0.08)',
+            tension: 0.25, borderWidth: 2.5, pointRadius: 4,
+            spanGaps: false,
+          },
+          {
+            label: 'Médiane nationale',
+            data: ds.series.MED[ind.key],
+            borderColor: '#94a3b8',
+            backgroundColor: 'transparent',
+            tension: 0.25, borderWidth: 1.5, pointRadius: 2,
+            borderDash: [4, 4], spanGaps: false,
+          },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { intersect: false, mode: 'index' },
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label} : ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(0) + '%' : 'masqué (< 20 sortants)'}`,
+            },
+          },
+        },
+        scales: {
+          y: { beginAtZero: true, max: 100, ticks: { callback: (v) => v + '%' }, grid: { color: 'rgba(0,0,0,0.04)' } },
+          x: { grid: { display: false } },
+        },
+      },
+    });
+  }
+
+  // Mention sur les valeurs masquées
+  const maskNote = document.createElement('div');
+  maskNote.className = 'insertion-mask-info';
+  maskNote.innerHTML = `Les valeurs manquantes correspondent à des cohortes de moins de 20 sortants (masquage statistique DEPP). ${ds.maskedCount} valeur(s) masquée(s) pour votre établissement.`;
+  content.appendChild(maskNote);
+}
+
+/* ============================================================================
    ROUTAGE TABS
 ============================================================================ */
 function switchTab(name) {
@@ -2051,6 +2366,7 @@ function switchTab(name) {
   // quand la vue est effectivement visible (sinon le conteneur a une taille 0).
   if (name === 'vue2') ensureVue2Ready();
   if (name === 'vue3') renderComparison();
+  if (name === 'vue4') renderInsertion();
 }
 
 // Idempotent : peut être rappelé sans effet de bord.
@@ -2183,6 +2499,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('nav.tabs button').forEach(b =>
     b.addEventListener('click', () => switchTab(b.dataset.view))
   );
+  document.getElementById('enrich-input').addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) ingestEnrichedFile(e.target.files[0]);
+  });
+  // Tenter le fetch automatique au démarrage (silencieux si échec)
+  autoFetchEnriched();
+
   document.getElementById('clear-cache-btn').addEventListener('click', () => {
     if (confirm('Vider le cache de géocodage local ? Le prochain chargement re-géocodera tous les établissements.')) {
       clearGeocache();
