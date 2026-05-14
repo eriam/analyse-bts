@@ -251,11 +251,12 @@
   /* Top 10 cards */
   .top10-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
     margin-bottom: 20px;
   }
-  @media (max-width: 1100px) { .top10-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1400px) { .top10-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 700px) { .top10-grid { grid-template-columns: 1fr; } }
   .top10-card { padding: 16px 18px; }
   .top10-list {
     list-style: none;
@@ -290,8 +291,12 @@
     border-bottom-color: transparent;
   }
   .top10-list li.mine::before { color: var(--accent); font-weight: 700; }
-  .top10-list li .school { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .top10-list li .school .commune { color: var(--text-muted); font-size: 12px; }
+  .top10-list li .school { overflow: hidden; min-width: 0; }
+  .top10-list li .school .school-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top10-list li .school .school-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 2px; }
+  .top10-list li .school .commune { color: var(--text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .top10-list li .school .sparkline-wrap { flex-shrink: 0; line-height: 0; }
+  .sparkline { display: block; }
   .top10-list li .value { font-variant-numeric: tabular-nums; font-weight: 600; }
   .top10-rank-me {
     margin-top: 10px;
@@ -620,9 +625,15 @@
       </div>
       <div class="card top10-card">
         <h3>Top 10 — Hémorragie cohorte</h3>
-        <p class="card-sub">Plus forte perte entre la 1A (N-1) et la 2A (N) — levier pédagogique direct.</p>
+        <p class="card-sub">Plus forte perte 1A(N-1)→2A(N). Sparkline = évolution de la déperdition année par année.</p>
         <ol class="top10-list" id="top10-deperdition"></ol>
         <div class="top10-rank-me" id="rank-me-deperdition"></div>
+      </div>
+      <div class="card top10-card">
+        <h3>Top 10 — Amélioration</h3>
+        <p class="card-sub">Plus forte baisse de la déperdition sur les 3 dernières années — valorise le mouvement plutôt que l'état.</p>
+        <ol class="top10-list" id="top10-amelioration"></ol>
+        <div class="top10-rank-me" id="rank-me-amelioration"></div>
       </div>
       <div class="card top10-card">
         <h3>Top 10 — Féminisation 1A</h3>
@@ -969,6 +980,78 @@ function deperditionCohorte(school) {
   const t = tauxPassage(school, STATE.latestYear);
   if (t == null) return null;
   return Math.max(0, 1 - t); // clamp à 0 (les rares cas > 1 = passage positif)
+}
+
+// Timeline complète de déperdition : pour chaque année où on peut calculer
+// la déperdition, retourne {year, dep, eff1A_prev, eff2A}.
+function deperditionTimeline(school) {
+  const years = Object.keys(school.years).map(Number).sort((a, b) => a - b);
+  const timeline = [];
+  for (const y of years) {
+    const prev = school.years[y - 1];
+    const curr = school.years[y];
+    if (prev && prev.eff1A > 0 && curr && curr.eff2A != null) {
+      const dep = Math.max(0, 1 - curr.eff2A / prev.eff1A);
+      timeline.push({ year: y, dep, eff1A_prev: prev.eff1A, eff2A: curr.eff2A });
+    }
+  }
+  return timeline;
+}
+
+// Réduction de la déperdition sur les N dernières années (N=3 par défaut).
+// Positif = amélioration (déperdition qui baisse).
+// On utilise (dep_oldest - dep_newest) sur la fenêtre, plus intuitif qu'une
+// pente mais comparable car la fenêtre est constante.
+function reductionDep(timeline, n = 3) {
+  if (!timeline || timeline.length < n) return null;
+  const window = timeline.slice(-n);
+  return window[0].dep - window[window.length - 1].dep;
+}
+
+// Sparkline SVG inline. Léger (~200 octets) et indépendant de Chart.js.
+// opts : { width, height, color, markerYear }
+function sparklineSVG(timeline, opts = {}) {
+  if (!timeline || timeline.length < 2) return '';
+  const w = opts.width || 70;
+  const h = opts.height || 18;
+  const pad = 1.5;
+  const innerW = w - 2 * pad;
+  const innerH = h - 2 * pad;
+  // Échelle Y commune fixée à [0, 0.6] pour rendre les sparklines comparables
+  // entre établissements. Si la déperdition dépasse 0.6, on étend la borne.
+  const dataMax = Math.max(...timeline.map(p => p.dep));
+  const yMax = Math.max(0.6, dataMax);
+  const yMin = 0;
+  const range = yMax - yMin;
+
+  const pts = timeline.map((p, i) => {
+    const x = pad + (timeline.length === 1 ? innerW / 2 : (i / (timeline.length - 1)) * innerW);
+    const y = pad + innerH - ((p.dep - yMin) / range) * innerH;
+    return [x, y];
+  });
+  const pathLine = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const pathArea = pathLine + ` L${pts[pts.length - 1][0].toFixed(1)},${(pad + innerH).toFixed(1)} L${pts[0][0].toFixed(1)},${(pad + innerH).toFixed(1)} Z`;
+
+  // Marqueur vertical pour un changement de référence (ex : arrivée prof)
+  let marker = '';
+  if (opts.markerYear != null) {
+    const idx = timeline.findIndex(p => p.year === opts.markerYear);
+    if (idx >= 0 && timeline.length > 1) {
+      const x = pad + (idx / (timeline.length - 1)) * innerW;
+      marker = `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pad}" y2="${(pad + innerH).toFixed(1)}" stroke="#2563eb" stroke-width="1" stroke-dasharray="2,2" opacity="0.7"/>`;
+    }
+  }
+
+  const color = opts.color || '#94a3b8';
+  // Construire le fill RGBA depuis la couleur hex (sans dépendre de hex+alpha)
+  const fill = color + '33';
+  const title = timeline.map(p => `${p.year} : ${(p.dep * 100).toFixed(0)}%`).join(' · ');
+
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="sparkline" aria-label="Déperdition année par année"><title>${title}</title>` +
+    `<path d="${pathArea}" fill="${fill}" stroke="none"/>` +
+    `<path d="${pathLine}" fill="none" stroke="${color}" stroke-width="1.2" stroke-linejoin="round"/>` +
+    marker +
+    `</svg>`;
 }
 
 // Tendance 3 ans : régression linéaire sur les effectifs totaux des
@@ -1442,6 +1525,8 @@ function buildVue2Rows() {
     const remplissage = tauxRemplissage1A(s);
     const allEff1A = Object.values(s.years).map(y => y.eff1A || 0);
     const maxHistEff1A = Math.max(...allEff1A);
+    const depTimeline = deperditionTimeline(s);
+    const reduction = reductionDep(depTimeline, 3);
     rows.push({
       uai: s.uai,
       patronyme: s.patronyme,
@@ -1456,6 +1541,8 @@ function buildVue2Rows() {
       remplissage,
       marge: remplissage != null ? 1 - remplissage : null,
       maxHistEff1A,
+      depTimeline,
+      reduction, // positive = amélioration sur 3 ans
       deperdition: deperditionCohorte(s),
       trend3y: trend,
       score: score,
@@ -1652,37 +1739,65 @@ function applyVue2Filters() {
    surfacer des sections moribondes en tête des classements.
 ---------------------------------------------------------------------------- */
 function renderTop10s(rows) {
+  // Helper pour produire la sparkline déperdition (utilisé par hémorragie + amélioration)
+  // Pour MON_UAI, on ajoute un marqueur vertical à l'année d'arrivée.
+  const depSparkline = (r, color) => {
+    if (!r.depTimeline || r.depTimeline.length < 2) return '';
+    const isMe = r.uai === CONFIG.MON_UAI;
+    return sparklineSVG(r.depTimeline, {
+      color,
+      markerYear: isMe ? CONFIG.ANNEE_ARRIVEE : null,
+    });
+  };
+
   const configs = [
     {
       listId: 'top10-remplissage', meId: 'rank-me-remplissage',
-      // On classe par la MARGE (= 1 - remplissage) en descendant : grosses
-      // marges en tête, cohérent avec le titre "Marge de croissance".
+      // Classe par MARGE (= 1 - remplissage) en descendant : grosses marges en tête.
       key: 'marge',
       dir: 'desc',
-      // Filtre : ne garder que les sections viables avec un pic historique connu.
       eligible: r => r.remplissage != null && r.eff1A >= CONFIG.MIN_EFF_1A_VIABLE && r.maxHistEff1A > 0,
       format: r => `${fmt.pct(1 - r.remplissage,0)} <span style="color:var(--text-faint);font-weight:400;font-size:11px">(${r.eff1A}/${r.maxHistEff1A})</span>`,
       meFormat: r => `${fmt.pct(1 - r.remplissage,0)} de marge (${r.eff1A} sur un pic de ${r.maxHistEff1A})`,
+      sparkline: null, // pas pertinent pour cet axe
     },
     {
       listId: 'top10-deperdition', meId: 'rank-me-deperdition',
       key: 'deperdition',
-      // Descendant : les plus fortes pertes d'abord.
-      dir: 'desc',
+      dir: 'desc', // les plus fortes pertes d'abord
       eligible: r => r.deperdition != null && r.eff1A_prev != null && r.eff1A_prev >= CONFIG.MIN_EFF_1A_VIABLE,
       format: r => `${fmt.pct(r.deperdition,0)} <span style="color:var(--text-faint);font-weight:400;font-size:11px">(${r.eff1A_prev}→${r.eff2A})</span>`,
       meFormat: r => `${fmt.pct(r.deperdition,0)} de perte (${r.eff1A_prev} en 1A → ${r.eff2A} en 2A)`,
+      sparkline: r => depSparkline(r, '#dc2626'), // rouge (hémorragie)
+    },
+    {
+      listId: 'top10-amelioration', meId: 'rank-me-amelioration',
+      key: 'reduction',
+      dir: 'desc', // plus forte baisse de déperdition en tête
+      // Éligibilité : au moins 3 années de déperdition + section actuellement viable
+      eligible: r => r.reduction != null && r.reduction > 0 && r.depTimeline && r.depTimeline.length >= 3 && r.eff1A >= CONFIG.MIN_EFF_1A_VIABLE,
+      format: r => {
+        const tl = r.depTimeline.slice(-3);
+        const oldest = tl[0], newest = tl[tl.length - 1];
+        const pts = Math.round(r.reduction * 100);
+        return `<span style="color:#16a34a">−${pts}&nbsp;pts</span> <span style="color:var(--text-faint);font-weight:400;font-size:11px">(${fmt.pct(oldest.dep,0)}→${fmt.pct(newest.dep,0)})</span>`;
+      },
+      meFormat: r => {
+        const tl = r.depTimeline.slice(-3);
+        const oldest = tl[0], newest = tl[tl.length - 1];
+        const pts = Math.round(r.reduction * 100);
+        return `−${pts} pts de déperdition (${fmt.pct(oldest.dep,0)} en ${oldest.year} → ${fmt.pct(newest.dep,0)} en ${newest.year})`;
+      },
+      sparkline: r => depSparkline(r, '#16a34a'), // vert (amélioration)
     },
     {
       listId: 'top10-filles', meId: 'rank-me-filles',
-      // Taux de féminisation 1A = filles / eff_1A. Filtre de viabilité sur
-      // l'effectif pour éviter qu'une section à 3 étudiants dont 2 filles
-      // (67%) ne sature le top.
       key: 'pctFilles1A',
       dir: 'desc',
       eligible: r => r.pctFilles1A != null && r.eff1A >= CONFIG.MIN_EFF_1A_VIABLE,
       format: r => `${fmt.pct(r.pctFilles1A,0)} <span style="color:var(--text-faint);font-weight:400;font-size:11px">(${r.filles1A}/${r.eff1A})</span>`,
       meFormat: r => `${fmt.pct(r.pctFilles1A,0)} de filles (${r.filles1A} filles sur ${r.eff1A} en 1A)`,
+      sparkline: null,
     },
   ];
 
@@ -1705,17 +1820,21 @@ function renderTop10s(rows) {
       const isMe = r.uai === CONFIG.MON_UAI;
       const li = document.createElement('li');
       if (isMe) li.classList.add('mine');
+      const sparkHtml = cfg.sparkline ? cfg.sparkline(r) : '';
       li.innerHTML = `
         <span class="school">
-          ${escapeHtml(r.patronyme)}${isMe ? ' ★' : ''}
-          <div class="commune">${escapeHtml(r.commune)}</div>
+          <div class="school-name">${escapeHtml(r.patronyme)}${isMe ? ' ★' : ''}</div>
+          <div class="school-meta">
+            <span class="commune">${escapeHtml(r.commune)}</span>
+            ${sparkHtml ? `<span class="sparkline-wrap">${sparkHtml}</span>` : ''}
+          </div>
         </span>
         <span class="value">${cfg.format(r)}</span>
       `;
       list.appendChild(li);
     }
 
-    // Affiche le rang de MON_UAI s'il n'est pas dans le top 10
+    // Rang de MON_UAI s'il n'est pas dans le top 10
     const meIdx = sorted.findIndex(r => r.uai === CONFIG.MON_UAI);
     if (meIdx >= 10) {
       const me = sorted[meIdx];

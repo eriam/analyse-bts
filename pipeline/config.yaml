@@ -1,0 +1,33 @@
+# Configuration du pipeline d'enrichissement BTS SIO.
+# Activer / désactiver les sources, définir les TTL de cache, etc.
+# Pour l'instant : un seul module actif (InserJeunes). Sera étendu au fil
+# des itérations validées dans inventaire_sources.md.
+
+contact_email: eriam@mediavirtuel.com
+user_agent: "dashboard-bts-sio/0.1"
+
+sources:
+  inserjeunes:
+    enabled: true
+    ttl_days: 30          # rafraîchir le CSV au-delà de 30 jours
+    # url surchargeable si la fiche data.gouv bouge
+
+  # À activer dans les prochaines itérations :
+  ips:
+    enabled: false
+    ttl_days: 60
+  parcoursup_scolaire:
+    enabled: false
+    ttl_days: 60
+  parcoursup_apprentissage:
+    enabled: false
+    ttl_days: 60
+  annuaire_education:
+    enabled: false
+    ttl_days: 30
+  france_travail_offres:
+    enabled: false
+    ttl_hours: 24
+  sirene_stock:
+    enabled: false
+    ttl_days: 30
