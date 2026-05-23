@@ -16,9 +16,10 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sources import inserjeunes
+from sources import inserjeunes, effectifs_csv
 
 ROOT = Path(__file__).parent
+REPO = ROOT.parent
 CACHE = ROOT / "cache"
 OUTPUT = ROOT / "output"
 
@@ -71,6 +72,24 @@ def main() -> None:
         "count_etablissements": len(ij_data) if ij_data else 0,
     })
 
+    # --- Source 2 : effectifs CSV (lignes BTS) --------------------------------
+    csv_path = REPO / effectifs_csv.CSV_NAME
+    eff_rows, eff_err = safe_run("Effectifs CSV", effectifs_csv.run, csv_path)
+    data["metadata"]["sources"].append({
+        "id": "effectifs_csv",
+        "name": "Effectifs élèves voie pro / BTS — par niveau, sexe, MEF",
+        "url": "https://www.data.gouv.fr/datasets/"
+               "effectifs-des-eleves-en-voie-professionnelle-ou-bts-"
+               "par-niveau-sexe-et-lycee-professionnel-"
+               "date-dobservation-au-debut-du-mois-doctobre-chaque-annee",
+        "producer": "DEPP",
+        "license": "Licence Ouverte 2.0",
+        "collected_at": now_iso(),
+        "status": "ok" if eff_rows is not None else "error",
+        "error": eff_err,
+        "count_rows": len(eff_rows) if eff_rows else 0,
+    })
+
     # --- Export final ---------------------------------------------------------
     output_file = OUTPUT / "data.json"
     output_file.write_text(
@@ -80,6 +99,26 @@ def main() -> None:
     size_ko = output_file.stat().st_size / 1024
     print(f"\nExport : {output_file}  ({size_ko:.0f} Ko, "
           f"{len(data['etablissements'])} établissements)")
+
+    if eff_rows is not None:
+        eff_file = OUTPUT / "bts_effectifs.json"
+        eff_payload = {
+            "metadata": {
+                "generated_at": now_iso(),
+                "source": "effectifs_csv",
+                "count_rows": len(eff_rows),
+            },
+            "rows": eff_rows,
+        }
+        # Format compact (pas d'indent) : ce fichier est consommé par le
+        # navigateur, la taille prime sur la lisibilité humaine.
+        eff_file.write_text(
+            json.dumps(eff_payload, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        size_mo = eff_file.stat().st_size / 1024 / 1024
+        print(f"Export : {eff_file}  ({size_mo:.2f} Mo, "
+              f"{len(eff_rows)} lignes BTS)")
 
 
 if __name__ == "__main__":
