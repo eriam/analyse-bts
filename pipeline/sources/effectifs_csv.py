@@ -5,22 +5,44 @@ Source : data.gouv.fr — "Effectifs des élèves en voie professionnelle ou BTS
 par niveau, sexe et lycée professionnel (observation début octobre)".
 Licence : Licence Ouverte 2.0.
 
-Le CSV brut (~66 Mo) est versionné à la racine du dépôt sous le nom
-fr-en-lycee_pro-effectifs-niveau-sexe-mef.csv. Ce module en extrait
+Le CSV brut (~63 Mo) est téléchargé à la demande depuis data.gouv.fr
+avec mise en cache locale (TTL configurable). Ce module en extrait
 uniquement les lignes BTS (≈ 21 % du fichier, soit 67k lignes) pour
 produire un JSON compact consommable par le dashboard.
 
 Sortie : liste de lignes, schéma allégé :
-    { an, uai, nom, cp, com, sect, mef11, lib11, mef6, lib6, eff, effF,
-      spec }   # spec = libellé canonique mef11 (regroupe SISR/SLAM/etc.)
+    { an, uai, nom, cp, insee, com, sect, mef11, lib11, mef6, lib6,
+      eff, effF, spec }   # spec = libellé mef11 canonique (regroupe
+                          # SISR/SLAM/options/1ère année dans une
+                          # seule entrée par formation BTS).
 """
 from __future__ import annotations
 import csv
 import re
+import time
 from pathlib import Path
 
+import requests
 
-CSV_NAME = "fr-en-lycee_pro-effectifs-niveau-sexe-mef.csv"
+
+# URL de ressource stable sur data.gouv.fr (UUID, sert toujours la
+# version la plus récente). Identifiée à partir de la fiche dataset :
+#   https://www.data.gouv.fr/datasets/effectifs-des-eleves-en-voie-
+#   professionnelle-ou-bts-par-niveau-sexe-et-lycee-professionnel-
+#   date-dobservation-au-debut-du-mois-doctobre-chaque-annee
+URL = "https://www.data.gouv.fr/api/1/datasets/r/808ab30b-320f-4fc2-88d4-6964ae350998"
+DATASET_PAGE = (
+    "https://www.data.gouv.fr/datasets/"
+    "effectifs-des-eleves-en-voie-professionnelle-ou-bts-"
+    "par-niveau-sexe-et-lycee-professionnel-"
+    "date-dobservation-au-debut-du-mois-doctobre-chaque-annee/"
+)
+USER_AGENT = "dashboard-bts-sio/0.1 (+contact: eriam@mediavirtuel.com)"
+
+CACHE_FILENAME = "fr-en-lycee_pro-effectifs-niveau-sexe-mef.csv"
+# Conservé pour compat ascendante : run.py historique pouvait référencer
+# CSV_NAME pour pointer un fichier à la racine du dépôt.
+CSV_NAME = CACHE_FILENAME
 
 # Préfixes d'année dans mef_bcp_11_lib_l à retirer pour obtenir la
 # spécialité canonique. L'ordre n'importe pas (premier match gagne).
@@ -62,8 +84,43 @@ def canonical_specialty(lib11: str) -> str:
     return _TRAIL_PUNCT.sub("", s)
 
 
-def run(csv_path: Path) -> list[dict]:
-    """Parcourt le CSV et retourne la liste des lignes BTS au format slim."""
+def download(cache_dir: Path, ttl_days: int = 30) -> Path:
+    """Télécharge le CSV avec cache local (TTL en jours).
+
+    Retourne le chemin du fichier en cache. Si le cache existe et a moins
+    de ``ttl_days`` jours, aucun téléchargement n'est fait. Sinon on récupère
+    la dernière version via l'URL de ressource stable data.gouv.fr (UUID).
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / CACHE_FILENAME
+    if cache_file.exists():
+        age_days = (time.time() - cache_file.stat().st_mtime) / 86400
+        if age_days < ttl_days:
+            print(f"  cache hit ({age_days:.1f} j, TTL {ttl_days} j) → {cache_file}")
+            return cache_file
+        print(f"  cache stale ({age_days:.1f} j > TTL {ttl_days} j), re-téléchargement…")
+    else:
+        print(f"  cache absent, téléchargement…")
+    # stream=True : le CSV pèse ~63 Mo, on évite de tout charger en RAM.
+    resp = requests.get(
+        URL, stream=True, timeout=300, headers={"User-Agent": USER_AGENT}
+    )
+    resp.raise_for_status()
+    tmp = cache_file.with_suffix(cache_file.suffix + ".part")
+    total = 0
+    with open(tmp, "wb") as f:
+        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                f.write(chunk)
+                total += len(chunk)
+    tmp.replace(cache_file)
+    print(f"  téléchargé {total / 1024 / 1024:.1f} Mo → {cache_file}")
+    return cache_file
+
+
+def run(cache_dir: Path, ttl_days: int = 30) -> list[dict]:
+    """Télécharge (avec cache) puis parcourt le CSV pour produire le JSON slim."""
+    csv_path = download(cache_dir, ttl_days=ttl_days)
     rows: list[dict] = []
     seen_specs: set[str] = set()
     with open(csv_path, encoding="utf-8-sig", newline="") as f:

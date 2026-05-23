@@ -19,7 +19,6 @@ from pathlib import Path
 from sources import inserjeunes, effectifs_csv
 
 ROOT = Path(__file__).parent
-REPO = ROOT.parent
 CACHE = ROOT / "cache"
 OUTPUT = ROOT / "output"
 
@@ -73,15 +72,13 @@ def main() -> None:
     })
 
     # --- Source 2 : effectifs CSV (lignes BTS) --------------------------------
-    csv_path = REPO / effectifs_csv.CSV_NAME
-    eff_rows, eff_err = safe_run("Effectifs CSV", effectifs_csv.run, csv_path)
+    eff_rows, eff_err = safe_run(
+        "Effectifs CSV", effectifs_csv.run, CACHE / "effectifs_csv"
+    )
     data["metadata"]["sources"].append({
         "id": "effectifs_csv",
         "name": "Effectifs élèves voie pro / BTS — par niveau, sexe, MEF",
-        "url": "https://www.data.gouv.fr/datasets/"
-               "effectifs-des-eleves-en-voie-professionnelle-ou-bts-"
-               "par-niveau-sexe-et-lycee-professionnel-"
-               "date-dobservation-au-debut-du-mois-doctobre-chaque-annee",
+        "url": effectifs_csv.DATASET_PAGE,
         "producer": "DEPP",
         "license": "Licence Ouverte 2.0",
         "collected_at": now_iso(),
