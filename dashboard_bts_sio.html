@@ -3,30 +3,32 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dashboard BTS SIO — Trajectoire & Mobilité</title>
+<title>Dashboard BTS — Trajectoire & Mobilité</title>
 
 <!--
 ================================================================================
-  Dashboard BTS SIO — fichier unique autonome
+  Dashboard BTS — fichier unique autonome
   ------------------------------------------------------------------------------
-  Comment l'ouvrir :
-    Double-cliquer sur le fichier. Il s'ouvre dans le navigateur par défaut.
-    Glisser-déposer ensuite le CSV "Effectifs d'élèves..." sur la page,
-    ou cliquer sur "Charger un CSV" en haut. Le bouton reste accessible
-    en permanence pour recharger un CSV mis à jour.
+  Au démarrage, la page tente de précharger pipeline/output/bts_effectifs.json
+  (généré par `python3 pipeline/run.py`). En fallback (file://, fichier absent)
+  il reste possible de glisser-déposer ou charger le CSV brut.
 
-  Source du CSV (mis à jour annuellement, observation au début octobre) :
-    Jeu de données : "Effectifs des élèves en voie professionnelle ou BTS
-    par niveau, sexe et lycée professionnel"
-    URL : https://www.data.gouv.fr/datasets/effectifs-des-eleves-en-voie-professionnelle-ou-bts-par-niveau-sexe-et-lycee-professionnel-date-dobservation-au-debut-du-mois-doctobre-chaque-annee
-    Fichier attendu : fr-en-lycee_pro-effectifs-niveau-sexe-mef.csv
-    Format : CSV, séparateur ";", encodage UTF-8
+  Sources :
+    - Effectifs élèves voie pro / BTS — data.gouv.fr (mis à jour annuellement) :
+      https://www.data.gouv.fr/datasets/effectifs-des-eleves-en-voie-professionnelle-ou-bts-par-niveau-sexe-et-lycee-professionnel-date-dobservation-au-debut-du-mois-doctobre-chaque-annee
+    - InserJeunes (insertion à 6/12/18/24 mois) — DEPP :
+      https://data.education.gouv.fr/explore/dataset/fr-en-inserjeunes-lycee_pro-formation-fine
 
-  Ajuster les paramètres : modifier le bloc CONFIG ci-dessous dans le <script>
-    - MON_UAI : identifiant UAI du lycée à mettre en avant
-    - ANNEE_ARRIVEE : année scolaire d'arrivée en poste (rentrée N)
+  Sélection :
+    Choisir une spécialité dans le menu en haut → toutes les vues se
+    recalent sur cette spécialité (toutes options confondues : SISR+SLAM
+    pour SIO, etc.). Choisir ensuite "Mon BTS" pour mettre un
+    établissement en avant dans les classements et comparaisons.
+
+  Paramètres ajustables (bloc CONFIG ci-dessous, dans le <script>) :
     - CAPACITE_TYPE : capacité de référence d'une section
     - OBJECTIF_PASSAGE : taux de passage 1A→2A visé
+    - MIN_EFF_1A_VIABLE : seuil d'éligibilité aux classements
 
   Géocodage : utilise api-adresse.data.gouv.fr et met en cache dans
     localStorage. La première ouverture peut prendre 1 à 3 minutes
@@ -82,6 +84,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 24px;
+    flex-wrap: wrap;
     position: sticky;
     top: 0;
     z-index: 100;
@@ -90,7 +93,7 @@
   .app-title h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
   .app-title .subtitle { font-size: 12px; color: var(--text-muted); }
 
-  .header-actions { display: flex; align-items: center; gap: 12px; }
+  .header-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .btn {
     background: var(--surface);
     border: 1px solid var(--border-strong);
@@ -545,10 +548,18 @@
 
 <header class="app-header">
   <div class="app-title">
-    <h1>BTS SIO — Trajectoire & Mobilité</h1>
-    <span class="subtitle" id="data-status">Aucun CSV chargé</span>
+    <h1>BTS — Trajectoire & Mobilité</h1>
+    <span class="subtitle" id="data-status">Chargement des données…</span>
   </div>
   <div class="header-actions">
+    <div class="filter-group" style="margin:0">
+      <label for="select-specialty" style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em">Spécialité</label>
+      <select id="select-specialty" style="min-width:240px"><option value="">— Choisir une spécialité —</option></select>
+    </div>
+    <div class="filter-group" style="margin:0">
+      <label for="select-myuai" style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em">Mon BTS</label>
+      <select id="select-myuai" style="min-width:220px" disabled><option value="">— Aucun —</option></select>
+    </div>
     <span id="geocode-status" class="loading" style="display:none">
       <span class="spinner"></span>
       <span id="geocode-text">Géocodage…</span>
@@ -559,25 +570,29 @@
       <input type="file" id="enrich-input" accept=".json,application/json">
     </label>
     <button class="btn" id="clear-cache-btn" title="Vider le cache de géocodage local">Vider cache géo</button>
-    <label class="btn primary file-input-wrap">
-      Charger un CSV
+    <label class="btn file-input-wrap" title="Recharger les effectifs depuis le CSV brut (fallback si le JSON pré-calculé n'est pas disponible)">
+      CSV brut
       <input type="file" id="file-input" accept=".csv,text/csv">
     </label>
   </div>
 </header>
 
 <nav class="tabs">
-  <button data-view="vue1" class="active">Mon BTS SIO</button>
+  <button data-view="vue1" class="active">Mon BTS</button>
   <button data-view="vue2">Cartographie nationale</button>
   <button data-view="vue3">Comparaison ciblée</button>
   <button data-view="vue4">Insertion</button>
 </nav>
 
 <main>
-  <!-- DROP ZONE (visible si pas de données) -->
+  <!-- DROP ZONE (visible si aucune source de données accessible) -->
   <div id="dropzone" class="dropzone">
-    <h2>Glisser-déposer le fichier CSV ici</h2>
-    <p>ou utiliser le bouton « Charger un CSV » en haut à droite.</p>
+    <h2>Chargement automatique impossible</h2>
+    <p>
+      Le fichier <code style="font-size:12px;background:var(--surface-alt);padding:1px 5px;border-radius:4px">pipeline/output/bts_effectifs.json</code> n'a pas pu être chargé
+      (page ouverte en <code>file://</code> ou pipeline non exécuté).
+    </p>
+    <p>Glisser-déposer le CSV brut ici, ou utiliser le bouton <strong>« CSV brut »</strong> en haut à droite.</p>
     <p style="font-size:11px;margin-top:14px;line-height:1.6">
       Source : data.gouv.fr — jeu de données
       «&nbsp;<a href="https://www.data.gouv.fr/datasets/effectifs-des-eleves-en-voie-professionnelle-ou-bts-par-niveau-sexe-et-lycee-professionnel-date-dobservation-au-debut-du-mois-doctobre-chaque-annee"
@@ -590,14 +605,14 @@
   <!-- VUE 1 -->
   <section id="vue1" class="view active" style="display:none">
     <div class="section-head">
-      <h2 id="vue1-title">Mon BTS SIO</h2>
+      <h2 id="vue1-title">Mon BTS</h2>
       <p id="vue1-subtitle">Trajectoire des effectifs et indicateurs clés.</p>
     </div>
     <div id="kpi-cards" class="kpi-grid"></div>
     <div class="chart-grid">
       <div class="card wide">
         <h3>Évolution des effectifs</h3>
-        <p class="card-sub">1ère année et 2ème année séparées. La bande colorée signale les rentrées depuis votre arrivée.</p>
+        <p class="card-sub">1ère année et 2ème année séparées (toutes options confondues pour la 2A).</p>
         <div class="chart-canvas-wrap tall"><canvas id="chart-evolution"></canvas></div>
       </div>
       <div class="card">
@@ -616,8 +631,8 @@
   <!-- VUE 2 -->
   <section id="vue2" class="view" style="display:none">
     <div class="section-head">
-      <h2>Cartographie nationale des BTS SIO publics</h2>
-      <p>Carte des établissements et table classée par score de potentiel de redressement.</p>
+      <h2 id="vue2-title">Cartographie nationale</h2>
+      <p id="vue2-subtitle">Carte des établissements publics et table classée par score de potentiel de redressement.</p>
     </div>
 
     <div class="filters" id="vue2-filters">
@@ -697,7 +712,7 @@
               <th data-sort="commune">Ville</th>
               <th data-sort="academie">Académie</th>
               <th data-sort="eff1A" class="num" title="Effectif de 1ère année à la dernière rentrée">1A</th>
-              <th data-sort="eff2A" class="num" title="Effectif de 2ème année (SISR + SLAM) à la dernière rentrée">2A</th>
+              <th data-sort="eff2A" class="num" title="Effectif de 2ème année (toutes options confondues) à la dernière rentrée">2A</th>
               <th data-sort="passage" class="num" title="Taux de passage cohorte = 2A de l'année N / 1A de l'année N-1 (même promotion)">Passage 1A→2A</th>
               <th data-sort="trend3y" class="num" title="Pente annualisée des effectifs totaux sur les 3 dernières rentrées, normalisée par la moyenne (régression linéaire)">%/an (3 ans)</th>
               <th data-sort="score" class="num">Score</th>
@@ -714,7 +729,7 @@
   <section id="vue3" class="view" style="display:none">
     <div class="section-head">
       <h2>Comparaison ciblée</h2>
-      <p>Comparer le BTS SIO de référence avec 1 à 5 autres établissements.</p>
+      <p id="vue3-subtitle">Comparer « Mon BTS » avec 1 à 5 autres établissements de la même spécialité.</p>
     </div>
     <div class="compare-picker">
       <h3>Sélectionner les établissements à comparer</h3>
@@ -761,38 +776,44 @@
 'use strict';
 
 /* ============================================================================
-   CONFIG — à ajuster selon le contexte de l'utilisateur
+   CONFIG — paramètres de calcul
 ============================================================================ */
 const CONFIG = {
-  // UAI du lycée à mettre en avant (vu sur le CSV : Algoud-Laffemas = 0261505V).
-  // Adapter si vous changez d'établissement.
-  MON_UAI: "0261505V",
-
-  // Première rentrée scolaire où vous êtes en poste. Sert à matérialiser
-  // visuellement votre période d'action sur les graphiques.
-  ANNEE_ARRIVEE: 2024,
-
-  // Capacité de référence d'une section BTS SIO (1A ou 2A). Sert au calcul
-  // du score "marge de croissance".
+  // Capacité de référence d'une section (1A ou 2A). Sert au calcul du score
+  // "marge de croissance". Valeur indicative, applicable à un BTS scolaire
+  // classique.
   CAPACITE_TYPE: 30,
 
   // Taux de passage 1A→2A visé. Affiché en ligne de référence.
   OBJECTIF_PASSAGE: 0.80,
 
-  // Filtres de détection BTS SIO (insensible à la casse).
-  // Le libellé officiel est abrégé en "SERV.INFORMATIQ.ORGAN" dans le CSV.
-  SIO_LIB_NEEDLES: ["SERV.INFORMATIQ", "SERVICES INFORMATIQUES"],
-
   // Filtre dur d'éligibilité au score : effectif 1A en dessous duquel
   // la formation est considérée non viable.
   MIN_EFF_1A_VIABLE: 8,
+
+  // Secteur d'enseignement conservé pour l'analyse de mobilité titulaire.
+  // À assouplir si on veut couvrir aussi le privé.
+  SECTEUR_NEEDLE: "PUBLIC",
+
+  // URL du JSON pré-calculé par pipeline/run.py. Relative au document HTML
+  // pour fonctionner aussi bien en local (python -m http.server) que sur
+  // GitHub Pages.
+  EFFECTIFS_JSON_URL: "./pipeline/output/bts_effectifs.json",
 };
 
 /* ============================================================================
    ÉTAT GLOBAL
 ============================================================================ */
 const STATE = {
-  schools: new Map(),      // UAI -> school object
+  // Données brutes chargées une fois (JSON ou CSV), réutilisées à chaque
+  // changement de spécialité sans re-télécharger.
+  allRows: [],             // [{an, uai, nom, cp, insee, com, sect, mef11,
+                           //   lib11, mef6, lib6, eff, effF, spec}, ...]
+  specialties: [],         // liste triée des spécialités canoniques disponibles
+  specialty: null,         // spécialité actuellement sélectionnée
+  myUai: null,             // UAI du "Mon BTS" sélectionné (peut rester null)
+
+  schools: new Map(),      // UAI -> school object (filtré par spécialité)
   years: [],               // liste triée des rentrées scolaires
   latestYear: null,
   diagnostics: [],
@@ -803,9 +824,13 @@ const STATE = {
   filteredSchools: [],     // après filtres vue 2
   sortColumn: 'score',
   sortDir: 'desc',
-  comparisonSet: new Set(),// UAIs comparés (incluant MON_UAI)
+  comparisonSet: new Set(),// UAIs comparés (incluant myUai si défini)
   enriched: null,          // data.json du pipeline {metadata, etablissements}
   enrichedSource: null,    // 'fetch' | 'manual' | null
+  dataReady: false,
+  geocodeDone: false,
+  geocodeStage: '',
+  vue2FiltersSetup: false,
 };
 
 /* ============================================================================
@@ -880,14 +905,55 @@ function resetDiagnostics() {
 }
 
 /* ============================================================================
-   PARSING CSV (streaming, ne garde que les lignes BTS SIO secteur public)
+   NORMALISATION SPÉCIALITÉ — équivalent JS de pipeline/sources/effectifs_csv.py
+   Permet de calculer la spécialité canonique localement quand on parse le CSV
+   en fallback (le JSON pré-calculé l'embarque déjà dans le champ `spec`).
 ============================================================================ */
+const _YEAR_PREFIXES = [
+  '1BTS2 ', 'TBTS2 ', '2BTS2 ', '1BTS1 ', '2BTS1 ',
+  '1BTS3 ', '2BTS3 ', '3BTS3 ', 'TBTS3 ',
+];
+const _SUFFIX_PATTERNS = [
+  /[\s.]+OPT[A-Z][\s._:].*$/,
+  /[\s.]+OPT?[\s._:].*$/,
+  /[\s.]+1ERE?\s+ANN?EE.*$/,
+  /[\s.]+1E\s+ANN?\.?\s*\.?\s*COM\w*\.?$/,
+  /:\s*1ERE?\s+ANN?EE.*$/,
+];
+const _TRAIL_PUNCT = /[\s.:;,\-]+$/;
+
+function canonicalSpecialty(lib11) {
+  let s = (lib11 || '').toUpperCase().trim();
+  for (const p of _YEAR_PREFIXES) {
+    if (s.startsWith(p)) { s = s.substring(p.length); break; }
+  }
+  s = s.trim();
+  for (const pat of _SUFFIX_PATTERNS) s = s.replace(pat, '').trim();
+  return s.replace(_TRAIL_PUNCT, '');
+}
+
+/* ============================================================================
+   CHARGEMENT DES DONNÉES — JSON pré-calculé (préféré) ou CSV brut (fallback)
+   Dans les deux cas on aboutit à STATE.allRows + STATE.specialties.
+============================================================================ */
+async function loadJsonData() {
+  showStatus('Chargement du JSON pré-calculé…');
+  const r = await fetch(CONFIG.EFFECTIFS_JSON_URL, { cache: 'default' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const payload = await r.json();
+  const rows = Array.isArray(payload) ? payload : payload.rows;
+  if (!Array.isArray(rows)) throw new Error('Schéma JSON inattendu (clé "rows" absente).');
+  STATE.allRows = rows;
+  finalizeRows();
+  const meta = (payload && payload.metadata) || {};
+  log('loadJsonData: OK ·', rows.length, 'lignes ·', STATE.specialties.length, 'spécialités · généré le', meta.generated_at || '?');
+}
+
 function parseCSV(file) {
   resetDiagnostics();
   showStatus(`Analyse de ${file.name} (${(file.size/1024/1024).toFixed(1)} Mo)…`);
-  STATE.schools.clear();
-  const yearsSet = new Set();
-  let totalRows = 0, sioRows = 0, dropped = 0;
+  STATE.allRows = [];
+  let totalRows = 0, btsRows = 0, dropped = 0;
 
   return new Promise((resolve, reject) => {
     Papa.parse(file, {
@@ -899,90 +965,118 @@ function parseCSV(file) {
       chunk: (results) => {
         for (const row of results.data) {
           totalRows++;
-          // Normaliser les clés (le BOM peut polluer le 1er header)
-          const lib11 = (row['mef_bcp_11_lib_l'] || '').toUpperCase();
-          if (!CONFIG.SIO_LIB_NEEDLES.some(n => lib11.includes(n))) continue;
+          const lib6 = (row['mef_bcp_6_lib_l'] || '').toUpperCase();
+          // Filtre BTS : tous les niveaux mef6 commençant par "BREVET DE TECH.SUP"
+          if (!lib6.includes('BREVET') || !lib6.includes('TECH.SUP')) continue;
 
-          const secteur = (row['secteur_d_enseignement_lib_l'] || '').toUpperCase();
-          // Hypothèse : on ne s'intéresse qu'au public pour la cartographie de
-          // mobilité (poste de titulaire mutable). Le filtre est documenté ici
-          // pour pouvoir être assoupli au besoin.
-          if (!secteur.includes('PUBLIC')) continue;
-
-          sioRows++;
-
-          // Champs essentiels
           const uai = (row['UAI'] || '').trim();
           const year = parseInt(row['Rentrée scolaire'] || row['Rentree scolaire'] ||
                                 Object.values(row)[0], 10);
           const eff = parseInt(row['nombre_d_eleves_total'], 10);
-          const filles = parseInt(row['nombre_d_eleves_filles'], 10) || 0;
-          const garcons = parseInt(row['nombre_d_eleves_garcons'], 10) || 0;
-
           if (!uai || isNaN(year) || isNaN(eff)) { dropped++; continue; }
 
-          const lib6 = (row['mef_bcp_6_lib_l'] || '').toUpperCase();
-          let level = null;
-          if (lib6.includes('1E ANNEE') || lib6.includes('1ERE ANNEE')) level = '1A';
-          else if (lib6.includes('2E ANNEE') || lib6.includes('2EME ANNEE')) level = '2A';
-          else { dropped++; continue; }
-
-          yearsSet.add(year);
-
-          // Initialiser l'établissement
-          if (!STATE.schools.has(uai)) {
-            STATE.schools.set(uai, {
-              uai,
-              patronyme: (row['patronyme'] || '').trim(),
-              adresse: (row['adresse_condensee'] || '').trim(),
-              code_postal: (row['code_postal'] || '').trim(),
-              // Code INSEE de la commune (beaucoup plus fiable que le CP pour
-              // le géocodage, car les lycées ont souvent un CP CEDEX).
-              code_insee: (row['commune_d_implantation'] || '').trim(),
-              commune: (row['commune_d_implantation_lib_l'] || '').trim(),
-              dept: (row['code_postal'] || '').trim().substring(0, 2),
-              years: {}, // year -> {eff1A, eff2A, filles1A, garcons1A, filles2A, garcons2A}
-              lat: null, lon: null,
-            });
-          }
-          const school = STATE.schools.get(uai);
-          if (!school.years[year]) {
-            school.years[year] = { eff1A: 0, eff2A: 0, filles1A: 0, garcons1A: 0, filles2A: 0, garcons2A: 0 };
-          }
-          // Important : pour la 2A, sommer SISR + SLAM (deux lignes distinctes)
-          school.years[year]['eff' + level] += eff;
-          school.years[year]['filles' + level] += filles;
-          school.years[year]['garcons' + level] += garcons;
+          const lib11 = row['mef_bcp_11_lib_l'] || '';
+          btsRows++;
+          STATE.allRows.push({
+            an: year,
+            uai,
+            nom: (row['patronyme'] || '').trim(),
+            cp: (row['code_postal'] || '').trim(),
+            insee: (row['commune_d_implantation'] || '').trim(),
+            com: (row['commune_d_implantation_lib_l'] || '').trim(),
+            sect: (row['secteur_d_enseignement_lib_l'] || '').trim(),
+            mef11: (row['mef_bcp_11'] || '').trim(),
+            lib11,
+            mef6: (row['mef_bcp_6'] || '').trim(),
+            lib6: row['mef_bcp_6_lib_l'] || '',
+            eff,
+            effF: parseInt(row['nombre_d_eleves_filles'], 10) || 0,
+            spec: canonicalSpecialty(lib11),
+          });
         }
       },
       complete: () => {
-        STATE.years = [...yearsSet].sort((a,b) => a - b);
-        STATE.latestYear = STATE.years[STATE.years.length - 1] || null;
-
-        if (sioRows === 0) {
-          reject(new Error("Aucune ligne BTS SIO publique détectée dans ce CSV."));
+        if (btsRows === 0) {
+          reject(new Error("Aucune ligne BTS détectée dans ce CSV."));
           return;
         }
         if (dropped > 0) {
-          addDiagnostic(`${dropped} ligne(s) BTS SIO ignorée(s) (champs manquants ou niveau non identifié).`);
+          addDiagnostic(`${dropped} ligne(s) BTS ignorée(s) (champs manquants).`);
         }
-        // Détecter les UAI dupliqués avec patronymes différents (changement de nom)
-        // — pas applicable ici car on indexe par UAI, mais on peut signaler les
-        // établissements à effectifs nuls sur plusieurs années.
-        let emptyCount = 0;
-        for (const s of STATE.schools.values()) {
-          const totals = Object.values(s.years).map(y => (y.eff1A + y.eff2A));
-          if (totals.length === 0 || totals.every(t => t === 0)) emptyCount++;
-        }
-        if (emptyCount > 0) {
-          addDiagnostic(`${emptyCount} établissement(s) ont des effectifs nuls sur toutes les années — exclus du classement.`);
-        }
-        showStatus(`${STATE.schools.size} lycées · ${STATE.years.length} années (${STATE.years[0]}–${STATE.latestYear})`);
+        finalizeRows();
+        log(`parseCSV: ${btsRows} lignes BTS sur ${totalRows} · ${STATE.specialties.length} spécialités`);
         resolve();
       },
       error: (err) => reject(err),
     });
   });
+}
+
+// Calcule STATE.specialties à partir de STATE.allRows et met à jour le statut.
+function finalizeRows() {
+  const specSet = new Set();
+  for (const r of STATE.allRows) if (r.spec) specSet.add(r.spec);
+  STATE.specialties = [...specSet].sort((a, b) => a.localeCompare(b, 'fr'));
+  showStatus(`${STATE.allRows.length} lignes BTS · ${STATE.specialties.length} spécialités disponibles`);
+}
+
+/* ============================================================================
+   AGRÉGATION PAR SPÉCIALITÉ — construit STATE.schools à partir de STATE.allRows
+   filtré par spécialité canonique + secteur. Reproduit la structure
+   précédente : un objet école par UAI, eff1A+eff2A (toutes options sommées),
+   filles1A/garcons1A/filles2A/garcons2A.
+============================================================================ */
+function aggregateForSpecialty(specialty) {
+  STATE.schools.clear();
+  const yearsSet = new Set();
+  const needle = (CONFIG.SECTEUR_NEEDLE || '').toUpperCase();
+  let dropped = 0;
+  for (const r of STATE.allRows) {
+    if (r.spec !== specialty) continue;
+    if (needle && !(r.sect || '').toUpperCase().includes(needle)) continue;
+    const lib6 = (r.lib6 || '').toUpperCase();
+    let level = null;
+    if (lib6.includes('1E ANNEE') || lib6.includes('1ERE ANNEE')) level = '1A';
+    else if (lib6.includes('2E ANNEE') || lib6.includes('2EME ANNEE')) level = '2A';
+    else { dropped++; continue; }
+
+    yearsSet.add(r.an);
+    let school = STATE.schools.get(r.uai);
+    if (!school) {
+      school = {
+        uai: r.uai,
+        patronyme: r.nom,
+        code_postal: r.cp,
+        code_insee: r.insee,
+        commune: r.com,
+        dept: (r.cp || '').substring(0, 2),
+        years: {},
+        lat: null, lon: null,
+      };
+      STATE.schools.set(r.uai, school);
+    }
+    if (!school.years[r.an]) {
+      school.years[r.an] = { eff1A: 0, eff2A: 0, filles1A: 0, garcons1A: 0, filles2A: 0, garcons2A: 0 };
+    }
+    const y = school.years[r.an];
+    const filles = r.effF || 0;
+    const garcons = Math.max(0, (r.eff || 0) - filles);
+    y['eff' + level] += r.eff || 0;
+    y['filles' + level] += filles;
+    y['garcons' + level] += garcons;
+  }
+  STATE.years = [...yearsSet].sort((a, b) => a - b);
+  STATE.latestYear = STATE.years[STATE.years.length - 1] || null;
+  if (dropped > 0) {
+    addDiagnostic(`${dropped} ligne(s) ignorée(s) pour « ${specialty} » (niveau non identifié dans mef6).`);
+  }
+  // Réutilise les coordonnées déjà géocodées dans le cache (mémoire + localStorage).
+  // Évite de relancer un cycle de géocodage à chaque changement de spécialité.
+  for (const s of STATE.schools.values()) {
+    const k = `insee:${s.code_insee}|cp:${s.code_postal}|c:${s.commune}`;
+    const c = STATE.geocodeCache[k];
+    if (c) { s.lat = c.lat; s.lon = c.lon; }
+  }
 }
 
 /* ============================================================================
@@ -1056,7 +1150,7 @@ function reductionDep(timeline, n = 3) {
 }
 
 // Sparkline SVG inline. Léger (~200 octets) et indépendant de Chart.js.
-// opts : { width, height, color, markerYear }
+// opts : { width, height, color }
 function sparklineSVG(timeline, opts = {}) {
   if (!timeline || timeline.length < 2) return '';
   const w = opts.width || 70;
@@ -1079,25 +1173,13 @@ function sparklineSVG(timeline, opts = {}) {
   const pathLine = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
   const pathArea = pathLine + ` L${pts[pts.length - 1][0].toFixed(1)},${(pad + innerH).toFixed(1)} L${pts[0][0].toFixed(1)},${(pad + innerH).toFixed(1)} Z`;
 
-  // Marqueur vertical pour un changement de référence (ex : arrivée prof)
-  let marker = '';
-  if (opts.markerYear != null) {
-    const idx = timeline.findIndex(p => p.year === opts.markerYear);
-    if (idx >= 0 && timeline.length > 1) {
-      const x = pad + (idx / (timeline.length - 1)) * innerW;
-      marker = `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pad}" y2="${(pad + innerH).toFixed(1)}" stroke="#2563eb" stroke-width="1" stroke-dasharray="2,2" opacity="0.7"/>`;
-    }
-  }
-
   const color = opts.color || '#94a3b8';
-  // Construire le fill RGBA depuis la couleur hex (sans dépendre de hex+alpha)
   const fill = color + '33';
   const title = timeline.map(p => `${p.year} : ${(p.dep * 100).toFixed(0)}%`).join(' · ');
 
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="sparkline" aria-label="Déperdition année par année"><title>${title}</title>` +
     `<path d="${pathArea}" fill="${fill}" stroke="none"/>` +
     `<path d="${pathLine}" fill="none" stroke="${color}" stroke-width="1.2" stroke-linejoin="round"/>` +
-    marker +
     `</svg>`;
 }
 
@@ -1385,24 +1467,31 @@ function pointRadius(eff) {
 }
 
 /* ============================================================================
-   VUE 1 — Mon BTS SIO
+   VUE 1 — Mon BTS
 ============================================================================ */
 function renderVue1() {
-  const school = STATE.schools.get(CONFIG.MON_UAI);
   const titleEl = document.getElementById('vue1-title');
   const subEl = document.getElementById('vue1-subtitle');
   document.getElementById('objectif-label').textContent = fmt.pct(CONFIG.OBJECTIF_PASSAGE, 0);
 
-  if (!school) {
-    titleEl.textContent = `UAI ${CONFIG.MON_UAI} introuvable`;
-    subEl.textContent = `Aucun BTS SIO public n'a été trouvé pour cet UAI dans le CSV. Vérifiez la valeur de MON_UAI.`;
+  if (!STATE.specialty) {
+    titleEl.textContent = 'Mon BTS';
+    subEl.textContent = 'Sélectionnez une spécialité dans le menu en haut.';
     document.getElementById('kpi-cards').innerHTML = '';
-    Object.values(STATE.charts).forEach(c => c && c.destroy && c.destroy());
+    ['evolution','passage','mixite'].forEach(destroyChart);
+    return;
+  }
+  const school = STATE.myUai ? STATE.schools.get(STATE.myUai) : null;
+  if (!school) {
+    titleEl.textContent = `Spécialité « ${STATE.specialty} »`;
+    subEl.textContent = `${STATE.schools.size} établissement(s) public(s) avec cette spécialité. Sélectionnez « Mon BTS » dans le menu en haut pour voir le détail d'un établissement.`;
+    document.getElementById('kpi-cards').innerHTML = '';
+    ['evolution','passage','mixite'].forEach(destroyChart);
     return;
   }
 
   titleEl.textContent = `${school.patronyme} — ${school.commune}`;
-  subEl.textContent = `UAI ${school.uai} · ${school.code_postal} ${school.commune} · académie de ${academieOf(school)}`;
+  subEl.textContent = `Spécialité « ${STATE.specialty} » · UAI ${school.uai} · ${school.code_postal} ${school.commune} · académie de ${academieOf(school)}`;
 
   const yLast = STATE.latestYear;
   const yPrev = yLast - 1;
@@ -1461,36 +1550,6 @@ function renderVue1() {
   const eff1Series = years.map(y => school.years[y]?.eff1A ?? null);
   const eff2Series = years.map(y => school.years[y]?.eff2A ?? null);
 
-  const arrivalIdx = years.indexOf(CONFIG.ANNEE_ARRIVEE);
-  // Bande de fond colorée pour la période "en poste"
-  const myEraPlugin = {
-    id: 'myEra',
-    beforeDraw(chart) {
-      if (arrivalIdx < 0) return;
-      const { ctx, chartArea, scales } = chart;
-      if (!scales.x) return;
-      const xStart = scales.x.getPixelForValue(arrivalIdx) - (scales.x.width / years.length) / 2;
-      const xEnd = chartArea.right;
-      ctx.save();
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.06)';
-      ctx.fillRect(xStart, chartArea.top, xEnd - xStart, chartArea.bottom - chartArea.top);
-      // Ligne verticale
-      ctx.strokeStyle = 'rgba(37, 99, 235, 0.5)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(xStart, chartArea.top);
-      ctx.lineTo(xStart, chartArea.bottom);
-      ctx.stroke();
-      // Label
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.9)';
-      ctx.font = '500 11px Inter, sans-serif';
-      ctx.fillText(`Arrivée (${CONFIG.ANNEE_ARRIVEE})`, xStart + 6, chartArea.top + 14);
-      ctx.restore();
-    }
-  };
-
   destroyChart('evolution');
   STATE.charts.evolution = new Chart(document.getElementById('chart-evolution'), {
     type: 'line',
@@ -1508,7 +1567,7 @@ function renderVue1() {
           pointBackgroundColor: '#2563eb',
         },
         {
-          label: '2ème année (SISR + SLAM)',
+          label: '2ème année (toutes options confondues)',
           data: eff2Series,
           borderColor: '#0f766e',
           backgroundColor: 'rgba(15,118,110,0.10)',
@@ -1531,7 +1590,6 @@ function renderVue1() {
         x: { grid: { display: false } },
       },
     },
-    plugins: [myEraPlugin],
   });
 
   // Passage rate
@@ -1577,7 +1635,6 @@ function renderVue1() {
         x: { grid: { display: false } },
       },
     },
-    plugins: [myEraPlugin],
   });
 
   // Mixité
@@ -1607,7 +1664,6 @@ function renderVue1() {
         y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(0,0,0,0.04)' } },
       },
     },
-    plugins: [myEraPlugin],
   });
 }
 
@@ -1732,7 +1788,7 @@ function renderMap(rows) {
   for (const r of rows) {
     if (r.lat == null || r.lon == null) continue;
     const eff = r.eff1A + r.eff2A;
-    const isMe = r.uai === CONFIG.MON_UAI;
+    const isMe = r.uai === STATE.myUai;
     const marker = L.circleMarker([r.lat, r.lon], {
       radius: pointRadius(eff),
       color: isMe ? '#dc2626' : '#1f2937',
@@ -1779,7 +1835,7 @@ function renderTable(rows) {
   const tbody = document.querySelector('#schools-table tbody');
   tbody.innerHTML = '';
   for (const r of rows) {
-    const isMe = r.uai === CONFIG.MON_UAI;
+    const isMe = r.uai === STATE.myUai;
     const tr = document.createElement('tr');
     if (isMe) tr.classList.add('mine');
     const trendBadge = r.trend3y == null ? '<span class="badge flat">—</span>' :
@@ -1795,7 +1851,7 @@ function renderTable(rows) {
       <td>${escapeHtml(r.commune)}</td>
       <td>${escapeHtml(r.academie)}</td>
       <td class="num" title="Rentrée ${r.yLast}">${fmt.int(r.eff1A)}</td>
-      <td class="num" title="Rentrée ${r.yLast} (SISR + SLAM)">${fmt.int(r.eff2A)}</td>
+      <td class="num" title="Rentrée ${r.yLast} (toutes options confondues)">${fmt.int(r.eff2A)}</td>
       <td class="num" title="${escapeHtml(passageTitle)}">${fmt.pct(r.passage,0)}${r.eff1A_prev != null ? ` <span style="color:var(--text-faint);font-size:11px">(${r.eff2A}/${r.eff1A_prev})</span>` : ''}</td>
       <td class="num">${trendBadge}</td>
       <td class="score-cell" style="color:${scoreColor(r.score)}">${r.score ?? '—'}</td>
@@ -1849,15 +1905,9 @@ function applyVue2Filters() {
    surfacer des sections moribondes en tête des classements.
 ---------------------------------------------------------------------------- */
 function renderTop10s(rows) {
-  // Helper pour produire la sparkline déperdition (utilisé par hémorragie + amélioration)
-  // Pour MON_UAI, on ajoute un marqueur vertical à l'année d'arrivée.
   const depSparkline = (r, color) => {
     if (!r.depTimeline || r.depTimeline.length < 2) return '';
-    const isMe = r.uai === CONFIG.MON_UAI;
-    return sparklineSVG(r.depTimeline, {
-      color,
-      markerYear: isMe ? CONFIG.ANNEE_ARRIVEE : null,
-    });
+    return sparklineSVG(r.depTimeline, { color });
   };
 
   const configs = [
@@ -1927,7 +1977,7 @@ function renderTop10s(rows) {
 
     const top = sorted.slice(0, 10);
     for (const r of top) {
-      const isMe = r.uai === CONFIG.MON_UAI;
+      const isMe = r.uai === STATE.myUai;
       const li = document.createElement('li');
       if (isMe) li.classList.add('mine');
       const sparkHtml = cfg.sparkline ? cfg.sparkline(r) : '';
@@ -1944,13 +1994,16 @@ function renderTop10s(rows) {
       list.appendChild(li);
     }
 
-    // Rang de MON_UAI s'il n'est pas dans le top 10
-    const meIdx = sorted.findIndex(r => r.uai === CONFIG.MON_UAI);
-    if (meIdx >= 10) {
-      const me = sorted[meIdx];
-      meSlot.innerHTML = `Votre établissement : <strong>${meIdx + 1}<sup>e</sup></strong> · ${cfg.meFormat(me)} (sur ${sorted.length} établissements éligibles)`;
-    } else if (meIdx < 0) {
-      meSlot.innerHTML = `Votre établissement n'apparaît pas dans ce classement (non éligible ou exclu par les filtres).`;
+    // Si un "Mon BTS" est sélectionné et qu'il n'apparaît pas en top 10,
+    // afficher son rang en pied de carte. Sinon : pas de pied (slot vidé plus haut).
+    if (STATE.myUai) {
+      const meIdx = sorted.findIndex(r => r.uai === STATE.myUai);
+      if (meIdx >= 10) {
+        const me = sorted[meIdx];
+        meSlot.innerHTML = `Votre établissement : <strong>${meIdx + 1}<sup>e</sup></strong> · ${cfg.meFormat(me)} (sur ${sorted.length} établissements éligibles)`;
+      } else if (meIdx < 0) {
+        meSlot.innerHTML = `Votre établissement n'apparaît pas dans ce classement (non éligible ou exclu par les filtres).`;
+      }
     }
   }
 }
@@ -2026,7 +2079,7 @@ function renderChips() {
   for (const uai of STATE.comparisonSet) {
     const s = STATE.schools.get(uai);
     if (!s) continue;
-    const isMine = uai === CONFIG.MON_UAI;
+    const isMine = uai === STATE.myUai;
     const chip = document.createElement('span');
     chip.className = 'chip' + (isMine ? ' mine' : '');
     chip.innerHTML = `${escapeHtml(s.patronyme)} <span style="opacity:.7">·</span> ${escapeHtml(s.commune)} <span class="x" data-uai="${uai}">✕</span>`;
@@ -2035,10 +2088,6 @@ function renderChips() {
   wrap.querySelectorAll('.x').forEach(x => {
     x.addEventListener('click', () => {
       const uai = x.dataset.uai;
-      if (uai === CONFIG.MON_UAI) {
-        addDiagnostic('L\'établissement de référence reste toujours présent dans la comparaison.');
-        return;
-      }
       STATE.comparisonSet.delete(uai);
       renderComparison();
     });
@@ -2079,7 +2128,7 @@ function renderComparison() {
 
   const palette = ['#2563eb','#0f766e','#d97706','#a855f7','#dc2626','#475569'];
   const datasets = raw.map((r, i) => {
-    const isMe = r.s.uai === CONFIG.MON_UAI;
+    const isMe = r.s.uai === STATE.myUai;
     return {
       label: `${r.s.patronyme} (${r.s.commune})`,
       data: [
@@ -2120,7 +2169,7 @@ function renderComparison() {
 
   // Comparaison d'évolution
   const evoDatasets = schools.map((s, i) => {
-    const isMe = s.uai === CONFIG.MON_UAI;
+    const isMe = s.uai === STATE.myUai;
     return {
       label: `${s.patronyme} (${s.commune})`,
       data: STATE.years.map(y => totalEff(s, y)),
@@ -2171,7 +2220,7 @@ function median(values) {
 function buildInsertionDataset() {
   // Retourne { years: [2019, 2020, ...], series: { SISR: {[k]: [...]}, SLAM: {...}, MED: {...} }, masked: int }
   if (!STATE.enriched || !STATE.enriched.etablissements) return null;
-  const myUai = CONFIG.MON_UAI;
+  const myUai = STATE.myUai;
   const mine = STATE.enriched.etablissements[myUai];
   const insertionMine = mine && mine.insertion ? mine.insertion : [];
 
@@ -2244,14 +2293,40 @@ function renderInsertion() {
       </div>`;
     return;
   }
+  // Le pipeline InserJeunes actuel n'extrait que la spécialité SIO (SISR/SLAM).
+  // Pour les autres spécialités, on signale l'absence de données.
+  if (!STATE.specialty || !STATE.specialty.includes('SERV.INFORMATIQ')) {
+    content.innerHTML = `
+      <div class="card">
+        <h3>Insertion : données limitées à la spécialité SIO pour l'instant</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
+          La source InserJeunes intégrée au pipeline n'est extraite que pour
+          « Services informatiques aux organisations » (SISR/SLAM).
+          Spécialité actuelle : <code>${escapeHtml(STATE.specialty || '— aucune —')}</code>.
+        </p>
+      </div>`;
+    return;
+  }
+  if (!STATE.myUai) {
+    content.innerHTML = `
+      <div class="card">
+        <h3>Sélectionnez « Mon BTS »</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
+          Choisissez un établissement dans le menu « Mon BTS » en haut à droite
+          pour afficher sa trajectoire d'insertion comparée à la médiane nationale.
+        </p>
+      </div>`;
+    return;
+  }
   const ds = buildInsertionDataset();
   if (!ds || !ds.hasData) {
     content.innerHTML = `
       <div class="card">
-        <h3>Aucune donnée d'insertion pour ${escapeHtml(CONFIG.MON_UAI)}</h3>
+        <h3>Aucune donnée d'insertion pour ${escapeHtml(STATE.myUai)}</h3>
         <p style="font-size:13px;color:var(--text-muted);margin:8px 0">
-          L'UAI configuré (<code>${escapeHtml(CONFIG.MON_UAI)}</code>) n'apparaît pas dans le dataset InserJeunes.
-          Vérifier <code>CONFIG.MON_UAI</code> ou relancer le pipeline.
+          L'UAI sélectionné (<code>${escapeHtml(STATE.myUai)}</code>) n'apparaît pas dans le dataset InserJeunes.
+          Possible si l'établissement est trop récent ou si l'effectif annuel
+          sortant est trop faible (masquage statistique DEPP &lt; 20).
         </p>
       </div>`;
     return;
@@ -2260,7 +2335,7 @@ function renderInsertion() {
   // Sous-titre enrichi avec le métadonnées
   const generatedAt = (STATE.enriched.metadata && STATE.enriched.metadata.generated_at) || '';
   document.getElementById('vue4-subtitle').textContent =
-    `Trajectoire d'insertion de votre BTS SIO comparée à la médiane nationale · données générées le ${generatedAt.split('T')[0]}`;
+    `Trajectoire d'insertion (SISR / SLAM) comparée à la médiane nationale · données générées le ${generatedAt.split('T')[0]}`;
 
   // Construire la grille
   const grid = document.createElement('div');
@@ -2371,11 +2446,19 @@ function switchTab(name) {
 
 // Idempotent : peut être rappelé sans effet de bord.
 function ensureVue2Ready() {
-  log('ensureVue2Ready: dataReady =', STATE.dataReady, '· geocodeDone =', STATE.geocodeDone, '· mapInited =', !!STATE.map);
+  log('ensureVue2Ready: dataReady =', STATE.dataReady, '· spec =', STATE.specialty, '· geocodeDone =', STATE.geocodeDone, '· mapInited =', !!STATE.map);
   if (!STATE.dataReady) {
     setMapOverlay({
-      stage: 'En attente du CSV',
-      detail: 'Glissez-déposez le fichier CSV (ou bouton "Charger un CSV") pour activer cette vue.',
+      stage: 'En attente des données',
+      detail: 'Le JSON pré-calculé n\'a pas pu être chargé. Glissez-déposez le CSV brut ou utilisez « CSV brut » en haut à droite.',
+      spinner: false,
+    });
+    return;
+  }
+  if (!STATE.specialty) {
+    setMapOverlay({
+      stage: 'En attente de la sélection d\'une spécialité',
+      detail: 'Choisissez une spécialité dans le menu en haut pour afficher la carte.',
       spinner: false,
     });
     return;
@@ -2420,19 +2503,120 @@ function ensureVue2Ready() {
 /* ============================================================================
    FLUX PRINCIPAL
 ============================================================================ */
+
+// Peuple le <select> des spécialités à partir de STATE.specialties.
+// Choisit une spécialité par défaut : SIO si présente, sinon la première.
+function populateSpecialtySelect() {
+  const el = document.getElementById('select-specialty');
+  const current = STATE.specialty;
+  el.innerHTML = '<option value="">— Choisir une spécialité —</option>' +
+    STATE.specialties.map(s => {
+      const attr = (s === current) ? ' selected' : '';
+      return `<option value="${escapeHtml(s)}"${attr}>${escapeHtml(s)}</option>`;
+    }).join('');
+}
+
+// Peuple le <select> "Mon BTS" avec les écoles de la spécialité courante,
+// triées alphabétiquement par patronyme.
+function populateMyUaiSelect() {
+  const sel = document.getElementById('select-myuai');
+  if (!STATE.specialty || STATE.schools.size === 0) {
+    sel.innerHTML = '<option value="">— Aucun —</option>';
+    sel.disabled = true;
+    return;
+  }
+  const schools = [...STATE.schools.values()]
+    .sort((a, b) => (a.patronyme || '').localeCompare(b.patronyme || '', 'fr'));
+  sel.innerHTML = '<option value="">— Aucun —</option>' +
+    schools.map(s => {
+      const isSel = (s.uai === STATE.myUai) ? ' selected' : '';
+      const label = `${s.patronyme} — ${s.commune} (${s.uai})`;
+      return `<option value="${s.uai}"${isSel}>${escapeHtml(label)}</option>`;
+    }).join('');
+  sel.disabled = false;
+}
+
+// Bascule sur une spécialité : agrège, met à jour selects et vues, lance
+// le géocodage si nécessaire.
+async function setSpecialty(specName) {
+  log('setSpecialty:', specName);
+  STATE.specialty = specName || null;
+  STATE.vue2FiltersSetup = false;
+  STATE.filteredSchools = [];
+  STATE.comparisonSet.clear();
+  // Reset map (les marqueurs sont liés au filtre courant et à la spécialité)
+  if (STATE.map) { STATE.map.remove(); STATE.map = null; STATE.markersLayer = null; STATE._firstTileLoaded = false; }
+
+  if (!STATE.specialty) {
+    STATE.schools.clear();
+    STATE.years = [];
+    STATE.latestYear = null;
+    populateMyUaiSelect();
+    renderVue1();
+    return;
+  }
+
+  aggregateForSpecialty(STATE.specialty);
+  log('setSpecialty: ', STATE.schools.size, 'établissements ·', STATE.years.length, 'années');
+
+  // Le "Mon BTS" précédent peut ne plus exister dans la nouvelle spécialité
+  if (STATE.myUai && !STATE.schools.has(STATE.myUai)) STATE.myUai = null;
+  populateMyUaiSelect();
+
+  // Si Mon BTS sélectionné, l'ajouter par défaut à la comparaison
+  if (STATE.myUai) STATE.comparisonSet.add(STATE.myUai);
+
+  // Documenter le sous-titre de Vue 2
+  document.getElementById('vue2-subtitle').textContent =
+    `Spécialité « ${STATE.specialty} » · ${STATE.schools.size} établissement(s) public(s).`;
+
+  renderVue1();
+  const active = document.querySelector('nav.tabs button.active').dataset.view;
+  if (active === 'vue3') renderComparison();
+  if (active === 'vue4') renderInsertion();
+
+  // Géocodage en arrière-plan (les coordonnées déjà connues sont déjà appliquées
+  // par aggregateForSpecialty via le cache localStorage).
+  const missing = [...STATE.schools.values()].some(s => s.lat == null);
+  if (missing) {
+    STATE.geocodeDone = false;
+    try { await geocodeAll(); }
+    catch (e) { logErr('geocodeAll: échec', e); STATE.geocodeDone = true; }
+  } else {
+    STATE.geocodeDone = true;
+  }
+
+  const currentActive = document.querySelector('nav.tabs button.active').dataset.view;
+  if (currentActive === 'vue2') ensureVue2Ready();
+}
+
+// Change l'établissement "Mon BTS" et re-rend les vues impactées.
+function setMyUai(uai) {
+  log('setMyUai:', uai);
+  STATE.myUai = uai || null;
+  // Maintenir la comparaison : ajouter le nouveau Mon BTS
+  if (STATE.myUai && !STATE.comparisonSet.has(STATE.myUai)) {
+    STATE.comparisonSet.add(STATE.myUai);
+  }
+  renderVue1();
+  const active = document.querySelector('nav.tabs button.active').dataset.view;
+  if (active === 'vue2') applyVue2Filters();
+  if (active === 'vue3') renderComparison();
+  if (active === 'vue4') renderInsertion();
+}
+
 async function ingestFile(file) {
   log('ingestFile:', file.name, '·', (file.size/1024/1024).toFixed(1), 'Mo');
-  // Reset des états dépendants du CSV précédent
   STATE.dataReady = false;
+  STATE.specialty = null;
+  STATE.myUai = null;
   STATE.geocodeDone = false;
   STATE.geocodeStage = '';
   STATE.vue2FiltersSetup = false;
-  STATE._firstTileLoaded = false;
-  if (STATE.map) { log('ingestFile: destruction de la map existante'); STATE.map.remove(); STATE.map = null; STATE.markersLayer = null; }
+  STATE.schools.clear();
+  if (STATE.map) { STATE.map.remove(); STATE.map = null; STATE.markersLayer = null; }
   setMapOverlay({ stage: 'Lecture du CSV…', detail: 'Analyse en cours.' });
-
   document.getElementById('dropzone').style.display = 'none';
-  const active = document.querySelector('nav.tabs button.active').dataset.view;
 
   try {
     await parseCSV(file);
@@ -2445,48 +2629,19 @@ async function ingestFile(file) {
   }
 
   STATE.dataReady = true;
-  log('ingestFile: parse OK ·', STATE.schools.size, 'lycées ·', STATE.years.length, 'années');
-
-  // Rendre les vues visibles selon l'onglet actif AVANT toute init Leaflet
+  const active = document.querySelector('nav.tabs button.active').dataset.view;
   document.querySelectorAll('main > .view').forEach(v =>
     v.style.display = v.id === active ? 'block' : 'none'
   );
-
-  // Si on est déjà sur l'onglet carte, montrer l'overlay "géocodage en cours"
-  if (active === 'vue2') {
-    setMapOverlay({ stage: 'Géocodage en cours…', detail: 'La carte s\'affichera dès que les coordonnées des établissements seront disponibles.' });
-  }
-
-  // Render Vue 1 immédiatement (pas besoin de géocodage)
+  populateSpecialtySelect();
+  populateMyUaiSelect();
   renderVue1();
-
-  // Init Vue 3 avec MON_UAI sélectionné par défaut
-  STATE.comparisonSet.clear();
-  if (STATE.schools.has(CONFIG.MON_UAI)) STATE.comparisonSet.add(CONFIG.MON_UAI);
-  renderChips();
-  if (active === 'vue3') renderComparison();
-
-  // Géocodage en arrière-plan (peut prendre du temps)
-  try {
-    await geocodeAll();
-  } catch (e) {
-    logErr('geocodeAll: échec', e);
-    addDiagnostic('Erreur de géocodage : ' + e.message);
-    STATE.geocodeDone = true; // on continue malgré tout
-  }
-
-  // Si l'utilisateur est sur vue2 (maintenant ou déjà avant), init/rafraîchir
-  const currentActive = document.querySelector('nav.tabs button.active').dataset.view;
-  log('ingestFile: terminé · onglet actif =', currentActive);
-  if (currentActive === 'vue2') {
-    ensureVue2Ready();
-  }
 }
 
 /* ============================================================================
    EVENTS
 ============================================================================ */
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   log('DOM prêt · Leaflet:', typeof L !== 'undefined' ? 'OK' : 'ABSENT',
       '· Chart.js:', typeof Chart !== 'undefined' ? 'OK' : 'ABSENT',
       '· PapaParse:', typeof Papa !== 'undefined' ? 'OK' : 'ABSENT');
@@ -2502,7 +2657,15 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('enrich-input').addEventListener('change', (e) => {
     if (e.target.files && e.target.files[0]) ingestEnrichedFile(e.target.files[0]);
   });
-  // Tenter le fetch automatique au démarrage (silencieux si échec)
+
+  document.getElementById('select-specialty').addEventListener('change', (e) => {
+    setSpecialty(e.target.value);
+  });
+  document.getElementById('select-myuai').addEventListener('change', (e) => {
+    setMyUai(e.target.value);
+  });
+
+  // Tenter le fetch automatique du data.json InserJeunes (silencieux si échec)
   autoFetchEnriched();
 
   document.getElementById('clear-cache-btn').addEventListener('click', () => {
@@ -2515,7 +2678,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderPickerResults(e.target.value)
   );
 
-  // Drag & drop
+  // Drag & drop pour CSV brut (fallback uniquement)
   const dz = document.getElementById('dropzone');
   ['dragenter','dragover'].forEach(ev => {
     document.body.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('dragover'); });
@@ -2528,8 +2691,30 @@ document.addEventListener('DOMContentLoaded', () => {
     if (f) ingestFile(f);
   });
 
-  // Initialement, on cache les vues tant qu'aucun CSV n'est chargé
+  // Charger le cache de géocodage AVANT le chargement des données : on en
+  // a besoin tout de suite pour appliquer les coords au premier render.
+  loadGeocache();
+
+  // Cacher les vues tant qu'aucune source de données n'est prête
   document.querySelectorAll('main > .view').forEach(v => v.style.display = 'none');
+
+  // Tentative de préchargement du JSON pré-calculé. En cas d'échec, on
+  // affiche la dropzone (CSV brut) en fallback.
+  try {
+    await loadJsonData();
+    STATE.dataReady = true;
+    populateSpecialtySelect();
+    // Rendre les vues visibles selon l'onglet actif
+    const active = document.querySelector('nav.tabs button.active').dataset.view;
+    document.querySelectorAll('main > .view').forEach(v =>
+      v.style.display = v.id === active ? 'block' : 'none'
+    );
+    renderVue1();
+  } catch (e) {
+    warn('loadJsonData échoué:', e.message, '— fallback CSV brut.');
+    showStatus('JSON pré-calculé indisponible — chargez le CSV brut');
+    document.getElementById('dropzone').style.display = '';
+  }
 });
 </script>
 
